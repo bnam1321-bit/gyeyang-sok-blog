@@ -103,11 +103,12 @@ coverImage: ""
 **본문 구성:**
 
 ## 새로운 글쓰기 패턴 (매우 중요)
-- **주제 내용**: [진료 경험에서 본 패턴] 1~2개를 반드시 포함하세요.
-- **형식**: 자유롭게 구성하되 (질문 도입, 사례 도입, 통계 도입, 비교 도입) 중 랜덤으로 하나를 선택하여 시작하세요. 기계적인 H2 구조(원인, 증상, 치료 등)를 탈피하세요.
-- **어조**: 의학 정보를 전달하는 객관적이고 중립적인 해설자 톤을 유지하세요. '저희', '저는', '의료진' 등 화자를 지칭하는 단어를 일절 사용하지 마세요.
-- **메타 디스크립션**: 환자가 실제로 검색할 만한 검색어 기준으로 작성하고, 클리닉명(병원명)은 **절대 포함하지 마세요**.
-- **글 끝부분 마무리**: 글의 마지막에는 자연스럽게 [진료 가능 항목]을 포함하여 신뢰도를 높이세요.
+- 주제 내용: 실제 진료 현장에서 흔히 관찰되는 환자 사례나 임상 패턴 1~2개를 자연스러운 줄글로 녹여내세요. 단, "[진료 경험에서 본 패턴]" 같은 대괄호 라벨은 본문에 절대 출력하지 마세요.
+- 형식: 자유롭게 구성하되 (질문 도입, 사례 도입, 통계 도입, 비교 도입) 중 랜덤으로 하나를 선택하여 시작하세요. 본문 첫 줄에 제목을 반복하는 # H1 헤딩을 넣지 말고 바로 도입 문단이나 ## H2 소제목으로 시작하세요.
+- 어조: 의학 정보를 전달하는 객관적이고 중립적인 해설자 톤을 유지하세요. '저희', '저는', '제가' 등 1인칭 화자 표현을 사용하지 마세요.
+- 메타 디스크립션: 환자가 실제로 검색할 만한 검색어 기준으로 160자 이내로 작성하고, 클리닉명(병원명)은 절대 포함하지 마세요.
+- 볼드 금지: 본문 전체에서 별표 두 개(**) 강조 기호를 일절 사용하지 마세요.
+- 글 끝부분 마무리: 글의 마지막에는 진료 가능 항목과 진료 시간(평일 08:30~18:00, 토요일 08:30~13:00)을 자연스럽게 안내하여 신뢰도를 높이세요.
 
 
 ## 주의사항
@@ -117,7 +118,7 @@ ${CLINIC_INFO}
 
 ---
 
-> 💡 **진료 안내 및 주의사항**  
+> 💡 진료 안내 및 주의사항  
 > 본 게시물은 의료법 제56조 1항을 준수하여 의료 정보 제공 목적으로 작성되었습니다.  
 > 제공된 의학 정보는 환자의 상태 및 체질에 따라 진료 결과가 다를 수 있으며, 부작용이 발생할 수 있으므로 시술 전 반드시 담당 의사와 충분한 상담을 진행하시기 바랍니다.
 `;
@@ -140,6 +141,9 @@ ${CLINIC_INFO}
         return;
     }
 
+    // 자동 후처리: 코드펜스 제거, 중복 H1 제거, ** 볼드 제거, 금지어·진료시간 보정
+    content = sanitizeGeneratedPost(content, today);
+
     let slug = "";
     try {
         const slugModel = genAI.getGenerativeModel({ model: "gemini-2.5-pro" });
@@ -154,6 +158,55 @@ ${CLINIC_INFO}
 
     fs.writeFileSync(path.join(postsDir, filename), content);
     console.log(`✅ 글 작성 완료: content/posts/${filename}`);
+}
+
+function sanitizeGeneratedPost(rawContent, today) {
+    let text = rawContent.trim();
+
+    // Remove wrapping ```markdown ... ``` if present
+    text = text.replace(/^```(?:markdown|md)?\r?\n/i, '').replace(/\r?\n```$/i, '').trim();
+
+    const fmMatch = text.match(/^(---\r?\n[\s\S]*?\r?\n---)(\r?\n[\s\S]*)$/);
+    if (!fmMatch) {
+        return text.replace(/\*\*/g, '');
+    }
+
+    let frontmatter = fmMatch[1];
+    let body = fmMatch[2];
+
+    // Enforce exact date
+    frontmatter = frontmatter.replace(/^date:\s*["']?[^"'\r\n]+["']?/m, `date: "${today}"`);
+
+    // Remove duplicate H1 right after frontmatter
+    body = body.replace(/^\s*#\s+[^\r\n]+\r?\n+/, '\n\n');
+
+    // Remove leaked prompt labels
+    body = body.replace(/^>?\s*\*?\*?\[진료 경험에서 본 패턴\]\*?\*?\s*\r?\n/gm, '');
+
+    // Remove AI bold markers (**)
+    body = body.replace(/\*\*/g, '');
+
+    // Filter medical-ad forbidden keywords & common typos/hours
+    const cleanText = (str) => str
+        .replace(/대학병원급에서/g, '종합병원 등에서')
+        .replace(/대학병원급/g, '최상위')
+        .replace(/대학병원\s+등\s+상급\s+의료기관/g, '종합병원 등 상급 의료기관')
+        .replace(/대학병원\s+대기\s+없이/g, '대형병원 대기 없이')
+        .replace(/대학병원/g, '종합병원')
+        .replace(/의료진가/g, '의료진이')
+        .replace(/의료진는/g, '의료진은')
+        .replace(/(평일[^:\n]*:\s*)08:00/g, '$108:30')
+        .replace(/(토요일[^:\n]*:\s*)08:00/g, '$108:30');
+
+    frontmatter = cleanText(frontmatter);
+    body = cleanText(body);
+
+    // Ensure disclaimer is present
+    if (!body.includes('의료법 제56조')) {
+        body = body.trimEnd() + `\n\n---\n\n> 💡 진료 안내 및 주의사항  \n> 본 게시물은 의료법 제56조 1항을 준수하여 의료 정보 제공 목적으로 작성되었습니다.  \n> 제공된 의학 정보는 환자의 상태 및 체질에 따라 진료 결과가 다를 수 있으며, 부작용이 발생할 수 있으므로 시술 전 반드시 담당 의사와 충분한 상담을 진행하시기 바랍니다.\n`;
+    }
+
+    return frontmatter + body;
 }
 
 generatePost();
